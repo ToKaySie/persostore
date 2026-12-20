@@ -290,7 +290,6 @@ final class PersoHomeModel: ObservableObject {
     @Published var isWorking = false
     @Published var statusText = ""
     @Published var errorText: String?
-    @Published var needsTunnel = false
 
     private let defaults = UserDefaults.standard
 
@@ -329,51 +328,89 @@ final class PersoHomeModel: ObservableObject {
         }
     }
 
-    func setActive(_ on: Bool) async {
-        isActive = on
-        defaults.set(on, forKey: "persoIsActive")
+    /// Nom exact du raccourci Raccourcis (iOS) que le gros bouton lance quand le VPN local est eteint.
+    static let manualShortcutName = "Refresh PersoStore"
+    private static let shortcutLaunchKey = "persoShortcutLaunchTime"
+    private static let lastRefreshKey = "persoLastRefresh"
+
+    var shortcutURL: URL? {
+        var components = URLComponents()
+        components.scheme = "shortcuts"
+        components.host = "run-shortcut"
+        components.queryItems = [URLQueryItem(name: "name", value: Self.manualShortcutName)]
+        return components.url
+    }
+
+    func deactivate() {
+        isActive = false
+        defaults.set(false, forKey: "persoIsActive")
         errorText = nil
-        if on {
-            UserDefaults.standard.enableEMPforWireguard = true
-            await activateNow()
+        statusText = "En veille. Tes apps restent installées jusqu'à leur date d'expiration."
+    }
+
+    /// Action du gros bouton : active si besoin, puis rafraîchit.
+    /// - Tunnel WireGuard actif -> rafraîchissement direct dans l'app.
+    /// - Tunnel eteint (cas normal, VPN "a la demande") -> lance le raccourci
+    ///   « Refresh PersoStore » qui fait : Connecter SideStore -> Refresh All Apps -> Deconnecter.
+    func triggerPrimaryAction() async {
+        guard !isWorking else { return }
+        if !isActive {
+            isActive = true
+            defaults.set(true, forKey: "persoIsActive")
+        }
+        UserDefaults.standard.enableEMPforWireguard = true
+        errorText = nil
+        loadApps()
+        if tunnelReachable {
+            await refreshAll()
         } else {
-            needsTunnel = false
-            statusText = "Désactivé. Tes apps restent installées jusqu'à leur date d'expiration."
+            launchManualShortcut()
         }
     }
 
-    func activateNow() async {
-        guard !isWorking else { return }
-        loadApps()
-        guard tunnelReachable else {
-            needsTunnel = true
-            statusText = "Tunnel local inactif : active le tunnel « SideStore » dans WireGuard, puis reviens ici."
-            return
+    private func launchManualShortcut() {
+        guard let url = shortcutURL else { return }
+        statusText = "Lancement du raccourci « \(Self.manualShortcutName) » : VPN → rafraîchissement → VPN."
+        defaults.set(Date().timeIntervalSince1970, forKey: Self.shortcutLaunchKey)
+        UIApplication.shared.open(url, options: [:]) { success in
+            guard !success else { return }
+            Task { @MainActor in
+                self.errorText = "Impossible d'ouvrir le raccourci « \(Self.manualShortcutName) ». Vérifie qu'il existe dans l'app Raccourcis (étapes ci-dessous)."
+                self.statusText = ""
+            }
         }
-        needsTunnel = false
-        await refreshAll()
     }
 
     func handleForeground() {
         loadApps()
-        guard isActive else {
-            needsTunnel = false
+
+        // Retour du raccourci manuel : on verifie si les dates de signature ont ete mises a jour.
+        let shortcutLaunch = defaults.double(forKey: Self.shortcutLaunchKey)
+        if shortcutLaunch > 0, Date().timeIntervalSince1970 - shortcutLaunch < 600 {
+            defaults.removeObject(forKey: Self.shortcutLaunchKey)
+            let newestRefresh = fetchInstalledApps().map { $0.refreshedDate }.max()
+            if let newestRefresh = newestRefresh, newestRefresh.timeIntervalSince1970 >= shortcutLaunch - 5 {
+                defaults.set(Date().timeIntervalSince1970, forKey: Self.lastRefreshKey)
+                statusText = "Rafraîchissement terminé ✅"
+            } else {
+                statusText = "Retour du raccourci : vérifie les dates ci-dessous."
+            }
+            errorText = nil
             return
         }
-        let wasWaiting = needsTunnel
+
+        guard isActive else { return }
         guard tunnelReachable else {
-            needsTunnel = true
             if !isWorking {
-                statusText = "Tunnel local inactif : active le tunnel « SideStore » dans WireGuard, puis reviens ici."
+                statusText = "VPN local en veille — il s'allume uniquement pour rafraîchir."
             }
             return
         }
-        needsTunnel = false
-        let last = defaults.double(forKey: "persoLastRefresh")
+        let last = defaults.double(forKey: Self.lastRefreshKey)
         let now = Date().timeIntervalSince1970
         let stale = last == 0 || (now - last) > 6 * 3600
         let expiringSoon = apps.contains { $0.expirationDate.timeIntervalSinceNow < 2 * 24 * 3600 }
-        if !isWorking && (wasWaiting || stale || expiringSoon) {
+        if !isWorking && (stale || expiringSoon) {
             Task { await refreshAll() }
         }
     }
@@ -415,9 +452,8 @@ final class PersoHomeModel: ObservableObject {
                 failures.append("\(bundleID) : \(error.localizedDescription)")
             }
         }
-        defaults.set(Date().timeIntervalSince1970, forKey: "persoLastRefresh")
+        defaults.set(Date().timeIntervalSince1970, forKey: Self.lastRefreshKey)
         if failures.isEmpty {
-            needsTunnel = false
             statusText = "Tout est activé et à jour."
         } else {
             statusText = "Terminé avec des erreurs."
@@ -462,6 +498,11 @@ struct PersoHomeView: View {
                 VStack(spacing: 18) {
                     header
                     powerButton
+                    if model.isActive && !model.isWorking {
+                        SwiftUI.Button("Mettre en pause") { model.deactivate() }
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(.secondary)
+                    }
                     if !tunnelUp {
                         tunnelHelpCard
                     }
@@ -523,7 +564,7 @@ struct PersoHomeView: View {
 
     private var powerButton: some View {
         SwiftUI.Button {
-            Task { await model.setActive(!model.isActive) }
+            Task { await model.triggerPrimaryAction() }
         } label: {
             VStack(spacing: 10) {
                 if model.isWorking {
@@ -538,7 +579,7 @@ struct PersoHomeView: View {
                 }
                 Text(model.isActive ? "ACTIVÉ" : "DÉSACTIVÉ")
                     .font(.system(size: 36, weight: .heavy, design: .rounded))
-                Text(model.isWorking ? "Activation en cours…" : (model.isActive ? "Appuie pour rafraîchir" : "Appuie pour tout activer"))
+                Text(model.isWorking ? "Rafraîchissement en cours…" : (model.isActive ? "Appuie pour rafraîchir" : "Appuie pour activer"))
                     .font(.subheadline.weight(.semibold))
                     .opacity(0.92)
             }
@@ -567,15 +608,17 @@ struct PersoHomeView: View {
 
     private var tunnelHelpCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Tunnel local inactif", systemImage: "exclamationmark.triangle.fill")
+            Label("VPN local en veille (normal)", systemImage: "moon.fill")
                 .font(.headline)
-                .foregroundColor(.orange)
-            Text("PersoStore a besoin du tunnel local « SideStore » pour rafraîchir tes apps (iOS n'autorise qu'un seul VPN à la fois).")
+                .foregroundColor(.blue)
+            Text("Le tunnel WireGuard « SideStore » ne s'allume que pendant le rafraîchissement. Le gros bouton lance le raccourci « Refresh PersoStore » qui fait tout en une fois : VPN → refresh → VPN off.")
                 .font(.footnote)
                 .foregroundColor(.secondary)
-            helpLine("1", "Ouvre l'app WireGuard (ou appui long sur son icône → SideStore).")
-            helpLine("2", "Active le tunnel « SideStore ».")
-            helpLine("3", "Reviens ici : l'activation reprend toute seule.")
+            Text("À créer une fois dans l'app Raccourcis :")
+                .font(.footnote.weight(.semibold))
+            helpLine("1", "Définir VPN → SideStore → Connecter")
+            helpLine("2", "Attendre 5 secondes, puis action « Refresh All Apps » (PersoStore)")
+            helpLine("3", "Attendre 2 secondes, puis Définir VPN → SideStore → Déconnecter")
         }
         .persoCardStyle()
     }
@@ -586,7 +629,7 @@ struct PersoHomeView: View {
                 .font(.caption.weight(.bold))
                 .foregroundColor(.white)
                 .frame(width: 20, height: 20)
-                .background(Color.orange)
+                .background(Color.blue)
                 .clipShape(Circle())
             Text(text)
                 .font(.footnote)
@@ -601,9 +644,9 @@ struct PersoHomeView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(tunnelUp ? Color.green : Color.orange)
+                    .fill(tunnelUp ? Color.green : Color.blue)
                     .frame(width: 10, height: 10)
-                Text(tunnelUp ? "Tunnel local actif" : "Tunnel local inactif")
+                Text(tunnelUp ? "Tunnel local actif" : "VPN local en veille")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Text(model.authenticated ? "Apple ID connecté" : "Apple ID non connecté")
@@ -689,7 +732,7 @@ struct PersoHomeView: View {
     }
 
     private var footer: some View {
-        Text("Laisse le tunnel WireGuard « SideStore » activé. Si tu lances un autre VPN (Proton…), reviens ici et appuie sur le bouton : tout sera relancé.")
+        Text("Le VPN local ne s'allume que pour rafraîchir (raccourci « Refresh PersoStore » ou automatisation 2×/semaine). Proton VPN reste utilisable librement le reste du temps.")
             .font(.caption)
             .foregroundColor(.secondary)
             .multilineTextAlignment(.center)
