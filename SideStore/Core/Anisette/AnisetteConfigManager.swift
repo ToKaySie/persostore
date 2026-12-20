@@ -169,7 +169,8 @@ public actor AnisetteConfigManager {
             .compactMap { $0 }
             .first { !$0.isEmpty }
 
-        guard clientInfo != nil || userAgent != nil else { return nil }
+        // PersoStore : on declare TOUJOURS une identite moderne (celle d'isideload/iloader)
+        // au lieu de laisser SideSign adopter l'identite ancienne du serveur anisette.
         return (clientInfo ?? AppConstants.Anisette.defaultClientInfo,
                 userAgent ?? AppConstants.Anisette.defaultUserAgent)
     }

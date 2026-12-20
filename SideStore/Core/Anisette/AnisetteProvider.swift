@@ -105,7 +105,10 @@ enum AnisetteProvider {
             // -45061 means the ADI identity in the Keychain was minted by a different server, and
             // every server now selected has its own. Dropping it makes the next attempt provision
             // a fresh machine against the current one. Needs proper testing.
-            if error.localizedDescription.contains("-45061") {
+            // PersoStore : SideSign enveloppe -45061 dans badServerResponse(payload: ...), donc
+            // localizedDescription ne contient pas le code. On inspecte aussi la description brute.
+            let errorText = "\(error.localizedDescription) \(String(describing: error))"
+            if errorText.contains("-45061") || error.localizedDescription.contains("different Anisette server") {
                 debugLog("[AnisetteProvider] Stored ADI identity is not valid for this server (-45061), provisioning a fresh one.")
                 AnisetteConfigManager.shared.anisetteAdiBlob = nil
                 AnisetteConfigManager.shared.anisetteIdentifier = nil

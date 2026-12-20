@@ -83,8 +83,10 @@ public enum AppConstants {
         public static var defaultODAMetadataURLString: String { defaultODAMetadataURL.absoluteString }
 
         // Proxied from upstream SideSign
-        public static let defaultClientInfo           = Constants.Anisette.defaultClientInfo
-        public static let defaultUserAgent            = Constants.Anisette.defaultUserAgent
+        // PersoStore : identite moderne utilisee par isideload 0.6.4 / iloader 2.4.5,
+        // validee sur PC le 20/12/2026 avec le serveur anisette https://ani.iloader.app.
+        public static let defaultClientInfo           = "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+        public static let defaultUserAgent            = "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0"
 
         public enum URLs {
             public static let grandSlamLookup = Constants.Anisette.URLs.grandSlamLookup
@@ -114,7 +116,8 @@ public enum AppConstants {
             // client, which Apple has rejected since October 2026. This one is StikStore's Mac ADI:
             // verified end to end on device on 2026-10-19, and unlike the SideStore Windows host it
             // kept answering while `win.ani.sidestore.io` was throwing `spawn engine worker`.
-            public static let defaultServerURL     = "https://ani3.stikstore.app"
+            // PersoStore : serveur valide sur PC (isideload/iloader) le 20/12/2026.
+            public static let defaultServerURL     = "https://ani.iloader.app"
             public static let connectivityCheckURL = URL(string: "https://www.apple.com/library/test/success.html")!
 
             /// Servers whose `/v3/client_info` declaration matches the ADI that mints their headers:
@@ -124,6 +127,7 @@ public enum AppConstants {
             /// Census of 2026-10-19; re-check with `curl -s https://<host>/v3/client_info` before
             /// adding anything here.
             public static let curated: [(name: String, address: String)] = [
+                ("iloader",                 "https://ani.iloader.app"),
                 ("SideStore (Windows ADI)", "https://win.ani.sidestore.io"),
                 ("jkcoxson (Windows ADI)",  "https://ani.jkcoxson.com"),
                 ("StikStore (Windows ADI)", "https://ani2.stikstore.app"),

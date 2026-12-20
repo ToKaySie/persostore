@@ -622,7 +622,8 @@ public extension UserDefaults
             // Rotation used to be off by default because a failed walk ended on whichever error came
             // last -- usually a 503 -- and hid what actually broke. The failover now reports every
             // server's own error, so walking the list is safe and saves a manual server switch.
-            #keyPath(UserDefaults.disableAnisetteRotation): false,
+            // PersoStore : serveur anisette epingle par defaut (ani.iloader.app), pas de rotation.
+            #keyPath(UserDefaults.disableAnisetteRotation): true,
             // A cheap HEAD check per server, so the list can show which ones answer and sign-in can
             // put the dead ones at the back of the rotation.
             #keyPath(UserDefaults.anisetteAutoProbeEnabled): true,
