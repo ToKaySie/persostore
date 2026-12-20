@@ -12,6 +12,8 @@ import SideSign
 import UniformTypeIdentifiers
 import CryptoKit
 import SwiftUI
+import CoreData
+import Combine
 
 final class LaunchViewController: UIViewController {
     private var didFinishLaunching = false
@@ -24,7 +26,9 @@ final class LaunchViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         debugLog("[LaunchViewController] viewDidLoad()")
-        destinationViewController = storyboard!.instantiateViewController(withIdentifier: "tabBarController") as? TabBarController
+        // PersoStore : interface principale mono-app (gros bouton ON/OFF + statut des apps).
+        // L'ancienne interface a onglets (AirStore) reste accessible via Reglages > Mes apps (avance).
+        destinationViewController = UIHostingController(rootView: PersoHomeView())
 
         #if !os(tvOS)
             if !UserDefaults.standard.hasCompletedOnboarding {
@@ -238,9 +242,7 @@ final class LaunchViewController: UIViewController {
                     await AppBootManager.shared.promptForPairing(on: self)
                 }
                 
-                if AppBootManager.shared.needsSideJITPrompt {
-                    SideJITManager.shared.presentJITPrompt(presentingVC: self)
-                }
+                // PersoStore : pas de prompt JIT (inutile pour notre usage mono-app).
             }
         }
     }
@@ -261,7 +263,7 @@ final class LaunchViewController: UIViewController {
                     guard !sourceErrors.isEmpty else { return }
                     Task {
                         for error in sourceErrors {
-                            let title = String(format: NSLocalizedString("“%@” Blocked", comment: ""), error.$source.name)
+                            let title = String(format: NSLocalizedString(""%@" Blocked", comment: ""), error.$source.name)
                             let message = [error.localizedDescription, error.recoverySuggestion].compactMap { $0 }.joined(separator: "\n\n")
                             await self.presentAlert(title: title, message: message)
                         }
@@ -269,5 +271,465 @@ final class LaunchViewController: UIViewController {
                 }
             }
         }
+    }
+}
+
+// MARK: - PersoStore : interface principale mono-app
+
+struct PersoAppStatus: Identifiable {
+    let id: String
+    let name: String
+    let expirationDate: Date
+    let isSelf: Bool
+}
+
+@MainActor
+final class PersoHomeModel: ObservableObject {
+    @Published var apps: [PersoAppStatus] = []
+    @Published var isActive: Bool
+    @Published var isWorking = false
+    @Published var statusText = ""
+    @Published var errorText: String?
+    @Published var needsTunnel = false
+
+    private let defaults = UserDefaults.standard
+
+    init() {
+        self.isActive = UserDefaults.standard.bool(forKey: "persoIsActive")
+    }
+
+    var tunnelReachable: Bool {
+        let config = ConnectionConfig.shared
+        return config.tunnelPeerReachable || config.overrideTunnelPeerReachable
+    }
+
+    var authenticated: Bool {
+        AuthManager.shared.isAuthenticated
+    }
+
+    private func fetchInstalledApps() -> [InstalledApp] {
+        guard DatabaseManager.shared.isStarted else { return [] }
+        let request = InstalledApp.fetchRequest() as! NSFetchRequest<InstalledApp>
+        return (try? DatabaseManager.shared.viewContext.fetch(request)) ?? []
+    }
+
+    func loadApps() {
+        let installed = fetchInstalledApps()
+        let mapped = installed.map { app in
+            PersoAppStatus(
+                id: app.bundleIdentifier,
+                name: app.name,
+                expirationDate: app.expirationDate,
+                isSelf: app.bundleIdentifier == StoreApp.altstoreAppID || app.resignedBundleIdentifier == Bundle.main.bundleIdentifier
+            )
+        }
+        self.apps = mapped.sorted { lhs, rhs in
+            if lhs.isSelf != rhs.isSelf { return lhs.isSelf }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    func setActive(_ on: Bool) async {
+        isActive = on
+        defaults.set(on, forKey: "persoIsActive")
+        errorText = nil
+        if on {
+            UserDefaults.standard.enableEMPforWireguard = true
+            await activateNow()
+        } else {
+            needsTunnel = false
+            statusText = "Désactivé. Tes apps restent installées jusqu'à leur date d'expiration."
+        }
+    }
+
+    func activateNow() async {
+        guard !isWorking else { return }
+        loadApps()
+        guard tunnelReachable else {
+            needsTunnel = true
+            statusText = "Tunnel local inactif : active le tunnel « SideStore » dans WireGuard, puis reviens ici."
+            return
+        }
+        needsTunnel = false
+        await refreshAll()
+    }
+
+    func handleForeground() {
+        loadApps()
+        guard isActive else {
+            needsTunnel = false
+            return
+        }
+        let wasWaiting = needsTunnel
+        guard tunnelReachable else {
+            needsTunnel = true
+            if !isWorking {
+                statusText = "Tunnel local inactif : active le tunnel « SideStore » dans WireGuard, puis reviens ici."
+            }
+            return
+        }
+        needsTunnel = false
+        let last = defaults.double(forKey: "persoLastRefresh")
+        let now = Date().timeIntervalSince1970
+        let stale = last == 0 || (now - last) > 6 * 3600
+        let expiringSoon = apps.contains { $0.expirationDate.timeIntervalSinceNow < 2 * 24 * 3600 }
+        if !isWorking && (wasWaiting || stale || expiringSoon) {
+            Task { await refreshAll() }
+        }
+    }
+
+    func refreshAll() async {
+        guard !isWorking else { return }
+        guard DatabaseManager.shared.isStarted else {
+            errorText = "Base de données en cours de démarrage, réessaie dans un instant."
+            return
+        }
+        let installed = fetchInstalledApps()
+        guard !installed.isEmpty else {
+            statusText = "Aucune app à rafraîchir."
+            return
+        }
+        isWorking = true
+        errorText = nil
+        statusText = "Activation en cours…"
+        let results: [String: Result<InstalledApp, Error>] = await withCheckedContinuation { continuation in
+            let group = AppManager.shared.refresh(installed, presentingViewController: nil)
+            group.completionHandler = { results in
+                continuation.resume(returning: results)
+            }
+        }
+        var failures: [String] = []
+        for (bundleID, result) in results {
+            if case .failure(let error) = result {
+                if error is CancellationError { continue }
+                failures.append("\(bundleID) : \(error.localizedDescription)")
+            }
+        }
+        isWorking = false
+        defaults.set(Date().timeIntervalSince1970, forKey: "persoLastRefresh")
+        loadApps()
+        if failures.isEmpty {
+            needsTunnel = false
+            statusText = "Tout est activé et à jour."
+        } else {
+            statusText = "Terminé avec des erreurs."
+            errorText = failures.joined(separator: "\n")
+        }
+    }
+}
+
+@MainActor
+struct PersoHomeView: View {
+    @StateObject private var model = PersoHomeModel()
+    @ObservedObject private var connection = ConnectionConfig.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showSettings = false
+
+    private var tunnelUp: Bool {
+        connection.tunnelPeerReachable || connection.overrideTunnelPeerReachable
+    }
+
+    var body: some View {
+        ZStack {
+            Color(UIColor.systemGroupedBackground).ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 18) {
+                    header
+                    powerButton
+                    if !tunnelUp {
+                        tunnelHelpCard
+                    }
+                    statusCard
+                    appsSection
+                    footer
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 32)
+            }
+        }
+        .sheet(isPresented: $showSettings) {
+            PersoSettingsSheet(isPresented: $showSettings)
+        }
+        .onAppear { model.handleForeground() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { model.handleForeground() }
+        }
+        .onChange(of: showSettings) { showing in
+            if !showing { model.handleForeground() }
+        }
+        .onReceive(connection.$tunnelPeerReachable) { _ in
+            if scenePhase == .active { model.handleForeground() }
+        }
+        .onReceive(connection.$overrideTunnelPeerReachable) { _ in
+            if scenePhase == .active { model.handleForeground() }
+        }
+    }
+
+    // MARK: En-tete
+
+    private var header: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("PersoStore")
+                    .font(.system(size: 32, weight: .heavy, design: .rounded))
+                Text("Ta boutique personnelle, en un bouton")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(.blue)
+                    .frame(width: 44, height: 44)
+                    .background(Color(UIColor.secondarySystemGroupedBackground))
+                    .clipShape(Circle())
+            }
+            .accessibilityLabel("Réglages")
+        }
+        .padding(.top, 4)
+    }
+
+    // MARK: Gros bouton ON / OFF
+
+    private var powerButton: some View {
+        Button {
+            Task { await model.setActive(!model.isActive) }
+        } label: {
+            VStack(spacing: 10) {
+                if model.isWorking {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                        .scaleEffect(1.6)
+                        .frame(height: 64)
+                } else {
+                    Image(systemName: model.isActive ? "checkmark.circle.fill" : "power")
+                        .font(.system(size: 58, weight: .bold))
+                        .frame(height: 64)
+                }
+                Text(model.isActive ? "ACTIVÉ" : "DÉSACTIVÉ")
+                    .font(.system(size: 36, weight: .heavy, design: .rounded))
+                Text(model.isWorking ? "Activation en cours…" : (model.isActive ? "Appuie pour rafraîchir" : "Appuie pour tout activer"))
+                    .font(.subheadline.weight(.semibold))
+                    .opacity(0.92)
+            }
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 30)
+            .background(
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            gradient: Gradient(colors: model.isActive
+                                ? [Color(red: 0.10, green: 0.72, blue: 0.45), Color(red: 0.05, green: 0.52, blue: 0.50)]
+                                : [Color(red: 0.16, green: 0.42, blue: 0.98), Color(red: 0.33, green: 0.22, blue: 0.85)]),
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            )
+            .shadow(color: (model.isActive ? Color.green : Color.blue).opacity(0.30), radius: 16, x: 0, y: 8)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isWorking)
+    }
+
+    // MARK: Aide tunnel local
+
+    private var tunnelHelpCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Tunnel local inactif", systemImage: "exclamationmark.triangle.fill")
+                .font(.headline)
+                .foregroundColor(.orange)
+            Text("PersoStore a besoin du tunnel local « SideStore » pour rafraîchir tes apps (iOS n'autorise qu'un seul VPN à la fois).")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            helpLine("1", "Ouvre l'app WireGuard (ou appui long sur son icône → SideStore).")
+            helpLine("2", "Active le tunnel « SideStore ».")
+            helpLine("3", "Reviens ici : l'activation reprend toute seule.")
+        }
+        .persoCardStyle()
+    }
+
+    private func helpLine(_ number: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(number)
+                .font(.caption.weight(.bold))
+                .foregroundColor(.white)
+                .frame(width: 20, height: 20)
+                .background(Color.orange)
+                .clipShape(Circle())
+            Text(text)
+                .font(.footnote)
+                .foregroundColor(.primary)
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: Statut
+
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(tunnelUp ? Color.green : Color.orange)
+                    .frame(width: 10, height: 10)
+                Text(tunnelUp ? "Tunnel local actif" : "Tunnel local inactif")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(model.authenticated ? "Apple ID connecté" : "Apple ID non connecté")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(model.authenticated ? Color.green : Color.orange)
+            }
+            if !model.statusText.isEmpty {
+                Text(model.statusText)
+                    .font(.subheadline)
+                    .foregroundColor(.primary)
+            }
+            if let error = model.errorText, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundColor(.red)
+            }
+            if !model.authenticated {
+                Button("Ouvrir les réglages pour se connecter") {
+                    showSettings = true
+                }
+                .font(.footnote.weight(.semibold))
+            }
+        }
+        .persoCardStyle()
+    }
+
+    // MARK: Mes apps
+
+    private var appsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Mes apps")
+                .font(.headline)
+                .padding(.leading, 4)
+            if model.apps.isEmpty {
+                Text("Aucune app gérée pour l'instant.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .persoCardStyle()
+            } else {
+                ForEach(model.apps) { app in
+                    appRow(app)
+                }
+            }
+        }
+    }
+
+    private func appRow(_ app: PersoAppStatus) -> some View {
+        let calendar = Calendar.current
+        let days = max(0, calendar.dateComponents([.day], from: calendar.startOfDay(for: Date()), to: calendar.startOfDay(for: app.expirationDate)).day ?? 0)
+        let badgeColor: Color = days <= 1 ? .red : (days <= 3 ? .orange : .green)
+        return HStack(spacing: 12) {
+            Image(systemName: app.isSelf ? "arrow.triangle.2.circlepath.circle.fill" : "shippingbox.fill")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundColor(.blue)
+                .frame(width: 42, height: 42)
+                .background(Color.blue.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(app.name)
+                    .font(.subheadline.weight(.bold))
+                Text("Signée jusqu'au \(formattedDate(app.expirationDate))")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Spacer(minLength: 6)
+            Text("\(days) j")
+                .font(.subheadline.weight(.heavy))
+                .foregroundColor(badgeColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(badgeColor.opacity(0.14))
+                .clipShape(Capsule())
+        }
+        .persoCardStyle()
+    }
+
+    private func formattedDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+
+    private var footer: some View {
+        Text("Laisse le tunnel WireGuard « SideStore » activé. Si tu lances un autre VPN (Proton…), reviens ici et appuie sur le bouton : tout sera relancé.")
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 6)
+    }
+}
+
+// MARK: - Reglages (onglets avances caches)
+
+struct PersoSettingsSheet: View {
+    @Binding var isPresented: Bool
+    @State private var tab = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Réglages")
+                    .font(.headline)
+                Spacer()
+                Button("Fermer") { isPresented = false }
+                    .font(.subheadline.weight(.semibold))
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+            Picker("", selection: $tab) {
+                Text("Réglages").tag(0)
+                Text("Mes apps (avancé)").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
+            Divider()
+            if tab == 0 {
+                PersoSettingsViewControllerRepresentable()
+            } else {
+                PersoAdvancedAppsRepresentable()
+            }
+        }
+    }
+}
+
+struct PersoSettingsViewControllerRepresentable: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        let storyboard = UIStoryboard(name: "Settings", bundle: nil)
+        return storyboard.instantiateInitialViewController() ?? UIViewController()
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+}
+
+struct PersoAdvancedAppsRepresentable: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        let storyboard = UIStoryboard(name: "Main", bundle: nil)
+        return storyboard.instantiateViewController(withIdentifier: "tabBarController")
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+}
+
+private extension View {
+    func persoCardStyle() -> some View {
+        self
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(UIColor.secondarySystemGroupedBackground))
+            .cornerRadius(20)
     }
 }

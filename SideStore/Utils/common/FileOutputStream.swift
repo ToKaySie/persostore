@@ -16,6 +16,12 @@ public class FileOutputStream: OutputStream {
     private var fileHandle: FileHandle?
     private var lastFailureTime: Date?
     private var lastExistsCheckTime: Double = 0
+
+    // PersoStore : plafond de taille par fichier de log pour eviter qu'une boucle de logs
+    // (ex. EMProxy) ne remplisse le stockage de l'iPhone (incident du 20/12/2026 : 2,1 Go).
+    private let maxFileSize: UInt64 = 5 * 1024 * 1024
+    private var bytesWritten: UInt64 = 0
+    private var didHitSizeCap = false
     
     public init(fileHandle: FileHandle, fileHandleProvider: @escaping () -> FileHandle?, fileExistsProvider: @escaping () -> Bool) {
         self.fileHandle = fileHandle
@@ -32,14 +38,25 @@ public class FileOutputStream: OutputStream {
                 if let existsProvider = fileExistsProvider, !existsProvider() {
                     // File was deleted! Clear handle to trigger recreate.
                     self.fileHandle = nil
+                    self.bytesWritten = 0
+                    self.didHitSizeCap = false
                 }
             }
             
             try self.ensureFileHandle()
             
             guard let fileHandle = self.fileHandle else { return }
+
+            if bytesWritten >= maxFileSize {
+                if !didHitSizeCap {
+                    didHitSizeCap = true
+                    logErrorToStderr("FileOutputStream: plafond de log atteint (\(maxFileSize) octets), ecritures suivantes ignorees.")
+                }
+                return
+            }
             
             try fileHandle.write(contentsOf: data)
+            bytesWritten += UInt64(data.count)
             
             // A successful write resets the failure cooldown
             lastFailureTime = nil
@@ -56,10 +73,13 @@ public class FileOutputStream: OutputStream {
             // Try to recreate exactly once
             if let provider = fileHandleProvider, let newHandle = provider() {
                 self.fileHandle = newHandle
+                self.bytesWritten = 0
+                self.didHitSizeCap = false
                 lastFailureTime = nil
                 
                 do {
                     try newHandle.write(contentsOf: data)
+                    self.bytesWritten += UInt64(data.count)
                 } catch {
                     self.fileHandle = nil
                     lastFailureTime = Date() // Record failing point

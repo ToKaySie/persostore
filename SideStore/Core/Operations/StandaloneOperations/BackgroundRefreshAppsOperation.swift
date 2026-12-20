@@ -68,9 +68,9 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
             throw error
         }
 
-        if UserDefaults.standard.enableEMPforWireguard {
-            try await startEMProxy()
-        }
+        // PersoStore : EMProxy est demarre une seule fois au boot (AppBootManager.startMinimuxer).
+        // Ne PAS le redemarrer ici : un second start() provoquait une boucle infinie de logs
+        // ("Unable to set UDP timeout / Rebinding to socket") qui a rempli le stockage (2,1 Go).
         
         defer {
             dbContext.perform {

@@ -631,6 +631,8 @@ public extension UserDefaults
             // Mac declaration; start on the remote v3 server instead. Needs proper testing.
             #keyPath(UserDefaults.useOnDeviceAnisette): false,
             #keyPath(UserDefaults.useLocalVPN): true,
+            // PersoStore : EMProxy (serveur WireGuard local) demarre automatiquement au lancement.
+            #keyPath(UserDefaults.enableEMPforWireguard): true,
             #keyPath(UserDefaults.acceptIPv6ConnectionConfig): false,
             #keyPath(UserDefaults.isAutoRetryRemotePairingPortEnabled): true,
             #keyPath(UserDefaults.enableEMPforWireguard): false,
