@@ -19,12 +19,12 @@
       "localizedDescription": "AirStore is a SideStore fork. Apple ID sign-in works on iOS 26.4 and above: the client identity sent to Apple matches the Anisette server that mints the headers, single-use X-Apple-I-MD is refreshed at every step, and the default server is backed by a real Windows ADI. JIT works as of 0.8.2 on iOS 17.4 and later - StikJIT is built in, no separate debugger app needed.",
       "versions": [
         {
-          "version": "0.9.1-develop-202612201355.2-0d6cfee",
-          "date": "2026-12-20T14:01:29Z",
-          "downloadURL": "https://as.mz0520.de5.net/dl/ToKaySie/persostore/develop-latest/0.9.1-develop-202612201355.2-0d6cfee.ipa",
-          "size": 37355775,
-          "sha256": "70ab9e6c51b8561f65074c3ecb3fb5d46dce4d52aa6e8407a898d56187606acb",
-          "localizedDescription": "Development build 0.9.1-develop-202612201355.2-0d6cfee from commit 0d6cfee."
+          "version": "0.9.1-develop-202612201502.5-3622fa7",
+          "date": "2026-12-20T15:09:38Z",
+          "downloadURL": "https://as.mz0520.de5.net/dl/ToKaySie/persostore/develop-latest/0.9.1-develop-202612201502.5-3622fa7.ipa",
+          "size": 37395715,
+          "sha256": "94530e1a211dac1e51a703809097ecf9c21acb4c47a931747b64c1ca4e6ded39",
+          "localizedDescription": "Development build 0.9.1-develop-202612201502.5-3622fa7 from commit 3622fa7."
         },
         {
           "version": "0.9.0",
@@ -64,12 +64,12 @@
           "track": "develop",
           "releases": [
             {
-              "version": "0.9.1-develop-202612201355.2-0d6cfee",
-              "date": "2026-12-20T14:01:29Z",
-              "downloadURL": "https://as.mz0520.de5.net/dl/ToKaySie/persostore/develop-latest/0.9.1-develop-202612201355.2-0d6cfee.ipa",
-              "size": 37355775,
-              "sha256": "70ab9e6c51b8561f65074c3ecb3fb5d46dce4d52aa6e8407a898d56187606acb",
-              "localizedDescription": "Development build 0.9.1-develop-202612201355.2-0d6cfee from commit 0d6cfee."
+              "version": "0.9.1-develop-202612201502.5-3622fa7",
+              "date": "2026-12-20T15:09:38Z",
+              "downloadURL": "https://as.mz0520.de5.net/dl/ToKaySie/persostore/develop-latest/0.9.1-develop-202612201502.5-3622fa7.ipa",
+              "size": 37395715,
+              "sha256": "94530e1a211dac1e51a703809097ecf9c21acb4c47a931747b64c1ca4e6ded39",
+              "localizedDescription": "Development build 0.9.1-develop-202612201502.5-3622fa7 from commit 3622fa7."
             }
           ]
         },
