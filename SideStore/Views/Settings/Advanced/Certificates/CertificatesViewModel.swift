@@ -672,10 +672,13 @@ class CertificatesViewModel: ObservableObject {
     }
     
     private func isDuplicate(cert: ALTCertificate, importedSerials: [String: (hasPrivateKey: Bool, filename: String)]) -> Bool {
-        if importedSerials[cert.serialNumber] != nil {
+        if let imported = importedSerials[cert.serialNumber], imported.hasPrivateKey {
             return true
         }
-        if self.certificates.contains(where: { $0.serialNumber == cert.serialNumber }) {
+        // PersoStore : un certificat deja liste (portail ou cache local) SANS cle privee peut etre
+        // complete par l'import de son .p12 ; seul un certificat deja "signable" est un doublon.
+        if self.certificates.contains(where: { $0.serialNumber == cert.serialNumber }),
+           CertificateManager.shared.getSignableCertificate(for: cert.serialNumber) != nil {
             return true
         }
         return false

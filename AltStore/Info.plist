@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>ALTAnisetteURL</key>
-	<string>https://ani3.stikstore.app</string>
+	<string>https://ani.iloader.app</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>AirStore</string>
+	<string>PersoStore</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

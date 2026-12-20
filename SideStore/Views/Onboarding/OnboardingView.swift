@@ -16,7 +16,9 @@ import Intents
 struct OnboardingView: View {
     var onFinish: (() -> Void)? = nil
     @State private var currentStep = 0
-    private let totalSteps = 7
+    // PersoStore : onboarding reduit (Welcome, Pairing, Apple ID, Auto Refresh, Complete).
+    // Les etapes LocalDevVPN (retire de l'App Store) et Container (AirBox inutile ici) sont retirees.
+    private let totalSteps = 5
 
     var body: some View {
         ZStack {
@@ -38,20 +40,14 @@ struct OnboardingView: View {
                     PairingFileStep(onNext: { currentStep += 1 })
                         .tag(1)
 
-                    LocalDevVPNStep(onNext: { currentStep += 1 })
+                    AppleIDStep(onNext: { currentStep += 1 })
                         .tag(2)
 
-                    AppleIDStep(onNext: { currentStep += 1 })
+                    AutoRefreshStep(onNext: { currentStep += 1 })
                         .tag(3)
 
-                    ContainerStep(onNext: { currentStep += 1 })
-                        .tag(4)
-
-                    AutoRefreshStep(onNext: { currentStep += 1 })
-                        .tag(5)
-
                     CompleteStep(onFinish: complete)
-                        .tag(6)
+                        .tag(4)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 .animation(.easeInOut(duration: 0.25), value: currentStep)
