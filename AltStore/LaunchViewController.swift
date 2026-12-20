@@ -263,7 +263,7 @@ final class LaunchViewController: UIViewController {
                     guard !sourceErrors.isEmpty else { return }
                     Task {
                         for error in sourceErrors {
-                            let title = String(format: NSLocalizedString(""%@" Blocked", comment: ""), error.$source.name)
+                            let title = String(format: NSLocalizedString(“%@” Blocked", comment: ""), error.$source.name)
                             let message = [error.localizedDescription, error.recoverySuggestion].compactMap { $0 }.joined(separator: "\n\n")
                             await self.presentAlert(title: title, message: message)
                         }
@@ -478,7 +478,7 @@ struct PersoHomeView: View {
                     .foregroundColor(.secondary)
             }
             Spacer()
-            Button {
+            SwiftUI.Button {
                 showSettings = true
             } label: {
                 Image(systemName: "gearshape.fill")
@@ -496,7 +496,7 @@ struct PersoHomeView: View {
     // MARK: Gros bouton ON / OFF
 
     private var powerButton: some View {
-        Button {
+        SwiftUI.Button {
             Task { await model.setActive(!model.isActive) }
         } label: {
             VStack(spacing: 10) {
@@ -595,7 +595,7 @@ struct PersoHomeView: View {
                     .foregroundColor(.red)
             }
             if !model.authenticated {
-                Button("Ouvrir les réglages pour se connecter") {
+                SwiftUI.Button("Ouvrir les réglages pour se connecter") {
                     showSettings = true
                 }
                 .font(.footnote.weight(.semibold))
@@ -683,7 +683,7 @@ struct PersoSettingsSheet: View {
                 Text("Réglages")
                     .font(.headline)
                 Spacer()
-                Button("Fermer") { isPresented = false }
+                SwiftUI.Button("Fermer") { isPresented = false }
                     .font(.subheadline.weight(.semibold))
             }
             .padding(.horizontal, 20)
