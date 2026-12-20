@@ -19,6 +19,14 @@
       "localizedDescription": "AirStore is a SideStore fork. Apple ID sign-in works on iOS 26.4 and above: the client identity sent to Apple matches the Anisette server that mints the headers, single-use X-Apple-I-MD is refreshed at every step, and the default server is backed by a real Windows ADI. JIT works as of 0.8.2 on iOS 17.4 and later - StikJIT is built in, no separate debugger app needed.",
       "versions": [
         {
+          "version": "0.9.1-develop-202612201107.1-ad1d960",
+          "date": "2026-12-20T11:15:05Z",
+          "downloadURL": "https://as.mz0520.de5.net/dl/ToKaySie/persostore/develop-latest/0.9.1-develop-202612201107.1-ad1d960.ipa",
+          "size": 37459974,
+          "sha256": "c9a57704e8b749b76efbd14df850b3b279fbcd1b3ae200ce18fc168c9c70f6ce",
+          "localizedDescription": "Development build 0.9.1-develop-202612201107.1-ad1d960 from commit ad1d960."
+        },
+        {
           "version": "0.9.0",
           "date": "2026-11-08T06:07:58Z",
           "downloadURL": "https://as.mz0520.de5.net/dl/JiangWanZhengChouYv/AirStore/0.9.0/AirStore.ipa",
@@ -52,6 +60,19 @@
         }
       ],
       "releaseChannels": [
+        {
+          "track": "develop",
+          "releases": [
+            {
+              "version": "0.9.1-develop-202612201107.1-ad1d960",
+              "date": "2026-12-20T11:15:05Z",
+              "downloadURL": "https://as.mz0520.de5.net/dl/ToKaySie/persostore/develop-latest/0.9.1-develop-202612201107.1-ad1d960.ipa",
+              "size": 37459974,
+              "sha256": "c9a57704e8b749b76efbd14df850b3b279fbcd1b3ae200ce18fc168c9c70f6ce",
+              "localizedDescription": "Development build 0.9.1-develop-202612201107.1-ad1d960 from commit ad1d960."
+            }
+          ]
+        },
         {
           "track": "stable",
           "releases": [
