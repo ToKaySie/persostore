@@ -128,22 +128,10 @@ public final class AppBootManager {
         // and publish anything that only exists here.
         PairingFileManager.shared.syncWithSharedDirectory()
 
+        // PersoStore : verification JIT/SideJIT desactivee (inutile ici et source de demarrages
+        // tres lents, jusqu'a 2,5 min, quand la detection Bonjour/HTTP reste bloquee).
         async let jitCheck: Void = {
-            debugLog("[AppBootManager] performBootSequence(): JIT check starting")
-            defer { debugLog("[AppBootManager] performBootSequence(): JIT check completed") }
-            if #available(iOS 17, *), !UserDefaults.standard.isSideJITServerEnabled {
-                do {
-                    try await SideJITManager.shared.isSideJITServerDetected()
-                    self.needsSideJITPrompt = true
-                } catch {
-                    debugLog("[AppBootManager] Cannot find sideJITServer")
-                }
-            }
-            
-            if #available(iOS 17, *), UserDefaults.standard.isSideJITServerEnabled {
-                await SideJITManager.shared.askForNetwork()
-                debugLog("[AppBootManager] SideJITServer Enabled")
-            }
+            debugLog("[AppBootManager] performBootSequence(): JIT check skipped (PersoStore)")
         }()
         
         async let minimuxerCheck: Void = {

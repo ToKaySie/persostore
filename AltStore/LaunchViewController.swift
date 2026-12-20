@@ -392,11 +392,21 @@ final class PersoHomeModel: ObservableObject {
         isWorking = true
         errorText = nil
         statusText = "Activation en cours…"
-        let results: [String: Result<InstalledApp, Error>] = await withCheckedContinuation { continuation in
+        // PersoStore : garde-fou anti-chargement infini. Si le pipeline n'appelle jamais son
+        // completionHandler (reseau Apple bloque, renouvellement de session coince...), on rend
+        // la main au bout de 180 s avec un message clair au lieu de tourner indefiniment.
+        let results: [String: Result<InstalledApp, Error>]? = await withCheckedContinuation { continuation in
+            let gate = PersoContinuationGate(continuation)
             let group = AppManager.shared.refresh(installed, presentingViewController: nil)
-            group.completionHandler = { results in
-                continuation.resume(returning: results)
-            }
+            group.completionHandler = { results in gate.resume(results) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 180) { gate.resume(nil) }
+        }
+        isWorking = false
+        loadApps()
+        guard let results = results else {
+            statusText = "Délai dépassé."
+            errorText = "Apple n'a pas répondu à temps (souvent un rate-limit 503). Attends 10 à 30 minutes avant de réessayer."
+            return
         }
         var failures: [String] = []
         for (bundleID, result) in results {
@@ -405,9 +415,7 @@ final class PersoHomeModel: ObservableObject {
                 failures.append("\(bundleID) : \(error.localizedDescription)")
             }
         }
-        isWorking = false
         defaults.set(Date().timeIntervalSince1970, forKey: "persoLastRefresh")
-        loadApps()
         if failures.isEmpty {
             needsTunnel = false
             statusText = "Tout est activé et à jour."
@@ -415,6 +423,24 @@ final class PersoHomeModel: ObservableObject {
             statusText = "Terminé avec des erreurs."
             errorText = failures.joined(separator: "\n")
         }
+    }
+}
+
+/// Ne laisse resumer la continuation qu'une seule fois (completion du refresh OU delai max).
+private final class PersoContinuationGate<T> {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Never>?
+
+    init(_ continuation: CheckedContinuation<T, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ value: T) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: value)
     }
 }
 
